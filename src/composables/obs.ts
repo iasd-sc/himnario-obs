@@ -36,6 +36,15 @@ export function isTextInput(kind: unknown): boolean {
   return typeof kind === 'string' && /^text_(gdiplus|ft2_source)(?:_v\d+)?$/.test(kind)
 }
 
+const hymnSources = {
+  himnoNumero: 'himno_numero',
+  himnoTitulo: 'himno_titulo',
+  versoNumero: 'verso_numero',
+  versoContenido: 'verso_contenido',
+} as const
+
+type HymnSource = (typeof hymnSources)[keyof typeof hymnSources]
+
 export function useObs() {
   const store = useSettingsStore()
   const obsStore = useObsStore()
@@ -142,40 +151,58 @@ export function useObs() {
   async function getScenes() {
     const { scenes } = await obs.call('GetSceneList')
     obsStore.sceneList = scenes
+    return scenes
+  }
+
+  async function readSceneItems(sceneName: string) {
+    const { sceneItems } = await obs.call('GetSceneItemList', { sceneName })
+    const items = sceneItems.filter((item) => !item.isGroup)
+    for (const item of sceneItems) {
+      if (!item.isGroup) continue
+      const group = await obs.call('GetGroupSceneItemList', {
+        sceneName: item.sourceName as string,
+      })
+      items.push(...group.sceneItems.map((child) => ({ ...child, groupName: item.sourceName })))
+    }
+    return items
   }
 
   async function getSceneItems(sceneName: string) {
-    let { sceneItems } = await obs.call('GetSceneItemList', { sceneName })
-    // Get group scene items
-    const groupSceneItems = []
-    for (const item of sceneItems) {
-      if (!item.isGroup) {
-        continue
-      }
-      const { sceneItems } = await obs.call('GetGroupSceneItemList', {
-        sceneName: item.sourceName as string,
-      })
-      sceneItems.map((i) => {
-        i.groupName = item.sourceName
-        return i
-      })
-      groupSceneItems.push(...sceneItems)
-    }
-    sceneItems = sceneItems.filter((item) => !item.isGroup)
-    sceneItems.push(...groupSceneItems)
-    // Set source list
+    const sceneItems = await readSceneItems(sceneName)
     obsStore.sourceList = sceneItems
-    const sources = {
-      himnoNumero: 'himno_numero',
-      himnoTitulo: 'himno_titulo',
-      versoNumero: 'verso_numero',
-      versoContenido: 'verso_contenido',
-    } as const
-    for (const key of Object.keys(sources) as (keyof typeof sources)[]) {
+    for (const key of Object.keys(hymnSources) as (keyof typeof hymnSources)[]) {
       sceneStatus.source[key] = sceneItems.some(
-        (item) => item.sourceName === sources[key] && isTextInput(item.inputKind),
+        (item) => item.sourceName === hymnSources[key] && isTextInput(item.inputKind),
       )
     }
+  }
+
+  async function inspectSceneSetup() {
+    const [scenes, { inputs }, { groups }] = await Promise.all([
+      getScenes(),
+      obs.call('GetInputList'),
+      obs.call('GetGroupList'),
+    ])
+    const sceneNames = scenes.map((scene) => scene.sceneName as string)
+    const occupiedNames = [...sceneNames, ...inputs.map((input) => input.inputName), ...groups]
+    const sceneResources = await Promise.all(
+      sceneNames.map(async (name) => ({ name, items: await readSceneItems(name) })),
+    )
+    const sources = Object.values(hymnSources).map((name) => {
+      const input = inputs.find((input) => input.inputName === name)
+      return {
+        name,
+        exists: occupiedNames.includes(name),
+        compatible: isTextInput(input?.inputKind),
+        scenes: sceneResources
+          .filter(({ items }) => items.some((item) => item.sourceName === name))
+          .map(({ name }) => name),
+      }
+    })
+    const completeScenes = sceneNames.filter((sceneName) =>
+      sources.every((source) => source.compatible && source.scenes.includes(sceneName)),
+    )
+    return { sceneNames, occupiedNames, sources, completeScenes }
   }
 
   async function waitForTransition() {
@@ -240,13 +267,15 @@ export function useObs() {
     })
   }
 
-  async function createScene() {
-    await obs.call('CreateScene', { sceneName: store.onSearchHymnScene })
+  async function createScene(sceneName = store.onSearchHymnScene) {
+    await obs.call('CreateScene', { sceneName })
   }
 
-  async function createSource(
-    inputName: 'himno_numero' | 'himno_titulo' | 'verso_numero' | 'verso_contenido',
-  ) {
+  async function addExistingSource(sceneName: string, sourceName: HymnSource) {
+    await obs.call('CreateSceneItem', { sceneName, sourceName })
+  }
+
+  async function createSource(inputName: HymnSource, sceneName = store.onSearchHymnScene) {
     try {
       const { inputKinds } = await obs.call('GetInputKindList')
       const inputKind = inputKinds.filter(isTextInput).sort((a, b) => {
@@ -257,7 +286,7 @@ export function useObs() {
       })[0]
       if (!inputKind) throw new Error('OBS no ofrece un tipo de fuente de texto compatible.')
       await obs.call('CreateInput', {
-        sceneName: store.onSearchHymnScene,
+        sceneName,
         inputName,
         inputKind,
       })
@@ -289,5 +318,7 @@ export function useObs() {
     setSourceText,
     createScene,
     createSource,
+    addExistingSource,
+    inspectSceneSetup,
   }
 }

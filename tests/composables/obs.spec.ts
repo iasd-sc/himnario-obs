@@ -20,6 +20,7 @@ afterEach(async () => {
 })
 
 beforeEach(async () => {
+  useSettingsStore().onSearchHymnScene = 'Himnario'
   studio = false
   program = 'Himnario'
   preview = 'Himnario'
@@ -219,6 +220,48 @@ describe('Hymn output in normal and studio modes', () => {
 })
 
 describe('Text source compatibility', () => {
+  it('finds reusable sources in other scenes, including groups', async () => {
+    const inputKind = 'text_gdiplus_v3'
+    call.mockImplementation(async (request, data) => {
+      switch (request) {
+        case 'GetSceneList':
+          return { scenes: [{ sceneName: 'Himnario' }, { sceneName: 'Original' }] } as never
+        case 'GetSceneItemList':
+          return {
+            sceneItems:
+              (data as { sceneName: string }).sceneName === 'Original'
+                ? [{ sourceName: 'Letras', isGroup: true }]
+                : [],
+          } as never
+        case 'GetGroupList':
+          return { groups: ['Letras'] } as never
+        case 'GetGroupSceneItemList':
+          return { sceneItems: names.map((sourceName) => ({ sourceName, inputKind })) } as never
+        case 'GetInputList':
+          return { inputs: names.map((inputName) => ({ inputName, inputKind })) } as never
+        default:
+          return {} as never
+      }
+    })
+
+    const inventory = await api.inspectSceneSetup()
+    expect(inventory.completeScenes).toEqual(['Original'])
+    expect(inventory.sources).toContainEqual({
+      name: 'verso_contenido',
+      exists: true,
+      compatible: true,
+      scenes: ['Original'],
+    })
+    expect(useSettingsStore().onSearchHymnScene).toBe('Himnario')
+    expect(call).not.toHaveBeenCalledWith('CreateInput', expect.anything())
+
+    await api.addExistingSource('Himnario', 'verso_contenido')
+    expect(call).toHaveBeenCalledWith('CreateSceneItem', {
+      sceneName: 'Himnario',
+      sourceName: 'verso_contenido',
+    })
+  })
+
   it.each(['text_gdiplus_v3', 'text_gdiplus_v2', 'text_ft2_source_v2'])(
     'creates and validates %s',
     async (inputKind) => {

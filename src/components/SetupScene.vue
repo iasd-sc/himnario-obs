@@ -1,161 +1,247 @@
 <script setup lang="ts">
 import Message from 'primevue/message'
-import type { OBSEventTypes } from 'obs-websocket-js'
-import { ref, watch } from 'vue'
+import { computed, ref, watch } from 'vue'
 import { useObs } from '../composables/obs'
 import { useObsStore, useSettingsStore } from '../store'
 import BasicDialog from './BasicDialog.vue'
 import BaseButton from './commons/BaseButton.vue'
+import InputSelect from './commons/InputSelect.vue'
+import InputText from './commons/InputText.vue'
 
 const store = useSettingsStore()
 const obsStore = useObsStore()
-const sceneStatus = obsStore.sceneStatus
+const {
+  connected,
+  getSceneItems,
+  inspectSceneSetup,
+  createScene,
+  createSource,
+  addExistingSource,
+} = useObs()
 
-const { on, connected, getSceneItems, createScene, createSource } = useObs()
-
-const creating = ref(false)
-const creationError = ref('')
+type Inventory = Awaited<ReturnType<typeof inspectSceneSetup>>
+type Source = Inventory['sources'][number]
 
 const dialog = ref<InstanceType<typeof BasicDialog> | null>(null)
+const inventory = ref<Inventory>()
+const selectedScene = ref('')
+const newSceneName = ref('')
+const loading = ref(false)
+const applying = ref(false)
+const error = ref('')
 
-watch(connected, async (connected) => {
-  if (!connected) {
-    return
+const sceneName = computed(() => selectedScene.value || newSceneName.value.trim())
+const sceneOptions = computed(() => [
+  ...(inventory.value?.sceneNames.map((name) => ({
+    label: inventory.value?.completeScenes.includes(name) ? name + ' (con las 4 fuentes)' : name,
+    value: name,
+  })) ?? []),
+  { label: 'Crear escena nueva…', value: '' },
+])
+const newNameError = computed(() => {
+  if (selectedScene.value || !inventory.value) return ''
+  if (inventory.value.sources.some((source) => source.name === sceneName.value)) {
+    return 'Ese nombre se usa para una fuente del Himnario. Escribe otro nombre.'
   }
-  if (sceneStatus.scene && Object.values(sceneStatus.source).every((v) => v)) {
-    return
+  if (!inventory.value.occupiedNames.includes(sceneName.value)) return ''
+  return inventory.value.sceneNames.includes(sceneName.value)
+    ? 'Ya existe una escena con ese nombre. Selecciónala en la lista.'
+    : 'Otra fuente de OBS usa ese nombre. Escribe un nombre distinto.'
+})
+const hasConflict = computed(() =>
+  inventory.value?.sources.some((source) => source.exists && !source.compatible),
+)
+const sharedSources = computed(() =>
+  (inventory.value?.sources ?? [])
+    .filter((source) => source.compatible && !source.scenes.includes(selectedScene.value))
+    .map((source) => source.name),
+)
+const ready = computed(() => inventory.value?.completeScenes.includes(selectedScene.value))
+const actionLabel = computed(() => {
+  if (applying.value) return 'Configurando…'
+  if (ready.value) return 'Usar esta escena'
+  if (sharedSources.value.length) {
+    return selectedScene.value ? 'Añadir fuentes compartidas' : 'Crear escena y compartir fuentes'
   }
-  dialog.value?.open()
+  return selectedScene.value ? 'Crear fuentes' : 'Crear escena y fuentes'
 })
 
-on('SceneListChanged', checkScene)
-on('SceneItemCreated', checkSource)
-on('SceneItemRemoved', checkSource)
+watch(connected, (isConnected) => {
+  if (!isConnected) return
+  const { scene, source } = obsStore.sceneStatus
+  if (scene && Object.values(source).every(Boolean)) return
+  dialog.value?.open()
+  void loadInventory()
+})
 
-function checkScene({ scenes }: OBSEventTypes['SceneListChanged']) {
-  sceneStatus.scene = scenes.some((scene) => scene.sceneName === store.onSearchHymnScene)
+watch([selectedScene, newSceneName], () => {
+  error.value = ''
+})
+
+function sourceStatus(source: Source) {
+  if (!source.exists) return 'Por crear'
+  if (!source.compatible) return 'Nombre ocupado por un recurso que no es de texto'
+  if (!source.scenes.length) return 'Existe en la colección'
+  return source.scenes.map((name) => '«' + name + '»').join(', ')
 }
 
-async function checkSource({
-  sceneName,
-  sourceName,
-}: OBSEventTypes['SceneItemCreated' | 'SceneItemRemoved']) {
-  if (sceneName !== store.onSearchHymnScene) {
-    return
-  }
-  if (!['verso_contenido', 'verso_numero', 'himno_titulo', 'himno_numero'].includes(sourceName))
-    return
+async function loadInventory(preserveSelection = false) {
+  loading.value = true
+  inventory.value = undefined
+  error.value = ''
   try {
-    await getSceneItems(store.onSearchHymnScene)
-  } catch (error) {
-    creationError.value = error instanceof Error ? error.message : String(error)
+    const current = await inspectSceneSetup()
+    const saved = store.onSearchHymnScene
+    if (
+      !preserveSelection ||
+      (selectedScene.value && !current.sceneNames.includes(selectedScene.value))
+    ) {
+      selectedScene.value =
+        current.completeScenes.find((name) => name === saved) ??
+        current.completeScenes[0] ??
+        current.sceneNames.find((name) => name === saved) ??
+        ''
+      newSceneName.value = current.sceneNames.includes(saved) ? '' : saved || 'Himnario'
+    }
+    inventory.value = current
+  } catch {
+    error.value = 'No se pudo revisar la colección de OBS. Vuelve a intentarlo.'
+  } finally {
+    loading.value = false
   }
 }
 
-async function createSceneAndSources() {
-  if (creating.value) return
-  creating.value = true
-  creationError.value = ''
+async function applySetup() {
+  const target = sceneName.value
+  if (applying.value || !connected.value || !target || newNameError.value || hasConflict.value)
+    return
+  applying.value = true
+  error.value = ''
+  const create = !selectedScene.value
+  const approvedToShare = sharedSources.value
   try {
-    if (!sceneStatus.scene) await createScene()
-    sceneStatus.scene = true
-    await getSceneItems(store.onSearchHymnScene)
-    if (!sceneStatus.source.versoContenido) await createSource('verso_contenido')
-    if (!sceneStatus.source.versoNumero) await createSource('verso_numero')
-    if (!sceneStatus.source.himnoTitulo) await createSource('himno_titulo')
-    if (!sceneStatus.source.himnoNumero) await createSource('himno_numero')
-    await getSceneItems(store.onSearchHymnScene)
-    if (!Object.values(sceneStatus.source).every(Boolean)) {
+    const current = await inspectSceneSetup()
+    inventory.value = current
+    if (newNameError.value) return
+    if (!create && !current.sceneNames.includes(target)) {
+      throw new Error('La escena seleccionada ya no existe en OBS. Elige otra escena.')
+    }
+    const missing = current.sources.filter((source) => !source.scenes.includes(target))
+    const conflict = current.sources.find((source) => source.exists && !source.compatible)
+    if (conflict) {
+      throw new Error('El nombre «' + conflict.name + '» está ocupado en OBS.')
+    }
+    if (missing.some((source) => source.compatible && !approvedToShare.includes(source.name))) {
       throw new Error(
-        'No se pudieron verificar todas las fuentes de texto. Revisa los recursos de la escena.',
+        'Aparecieron fuentes existentes. Revisa la lista y confirma si quieres compartirlas.',
       )
     }
-  } catch (error) {
-    creationError.value = error instanceof Error ? error.message : String(error)
+    if (create) {
+      await createScene(target)
+      selectedScene.value = target
+    }
+    for (const source of missing) {
+      if (source.compatible) await addExistingSource(target, source.name)
+      else await createSource(source.name, target)
+    }
+    await getSceneItems(target)
+    if (!Object.values(obsStore.sceneStatus.source).every(Boolean)) {
+      throw new Error('OBS todavía no muestra las cuatro fuentes de texto en esta escena.')
+    }
+    obsStore.sceneStatus.scene = true
+    store.onSearchHymnScene = target
+    store.$persist()
+    dialog.value?.close()
+  } catch (cause) {
+    error.value = cause instanceof Error ? cause.message : String(cause)
+    await inspectSceneSetup()
+      .then((current) => {
+        inventory.value = current
+      })
+      .catch(() => {})
   } finally {
-    creating.value = false
+    applying.value = false
   }
 }
 </script>
 
 <template>
-  <BasicDialog ref="dialog" title="" data-test="settings">
-    <template v-slot:header>
-      <div class="flex min-w-0 items-center gap-2 [overflow-wrap:anywhere]">
-        <div
-          class="shrink-0 rounded-full w-2 h-2"
-          :class="sceneStatus.scene ? 'bg-status-success' : 'bg-status-danger'"
-        ></div>
-        {{ store.onSearchHymnScene }}
+  <BasicDialog ref="dialog" title="Configurar escena de himnos">
+    <p v-if="loading" class="text-sm" role="status">Buscando las fuentes en OBS…</p>
+    <fieldset
+      v-else-if="inventory"
+      :disabled="applying || !connected"
+      class="min-w-0 space-y-3 text-sm"
+    >
+      <div class="space-y-1">
+        <label id="setup-scene-label" for="setup-scene" class="block font-semibold">
+          Escena de OBS
+        </label>
+        <InputSelect
+          id="setup-scene"
+          v-model="selectedScene"
+          :options="sceneOptions"
+          :disabled="applying || !connected"
+          aria-labelledby="setup-scene-label"
+        />
       </div>
-    </template>
-    <div class="space-y-1">
-      <div class="bg-obs-control w-full flex items-stretch rounded-sm divide-x divide-obs-base">
-        <div class="px-2 py-1 flex items-center">
+      <div v-if="!selectedScene" class="space-y-1">
+        <label for="setup-scene-name" class="block">Nombre de la escena nueva</label>
+        <InputText
+          id="setup-scene-name"
+          v-model="newSceneName"
+          :aria-invalid="Boolean(newNameError)"
+          :aria-describedby="newNameError ? 'setup-scene-name-error' : undefined"
+        />
+        <p v-if="newNameError" id="setup-scene-name-error">{{ newNameError }}</p>
+      </div>
+      <div>
+        <h3 class="mb-1 font-semibold">Fuentes en la colección de OBS</h3>
+        <dl class="divide-y divide-obs-base rounded-sm bg-obs-control">
           <div
-            class="shrink-0 rounded-full w-2 h-2"
-            :class="sceneStatus.source.himnoNumero ? 'bg-status-success' : 'bg-status-danger'"
-          ></div>
-        </div>
-        <div class="px-2 py-1 min-w-0 grow flex flex-wrap gap-x-2">
-          himno_numero
-          <span class="ms-auto opacity-60">Texto</span>
-        </div>
+            v-for="source in inventory.sources"
+            :key="source.name"
+            class="flex flex-wrap items-baseline justify-between gap-x-3 px-2.5 py-1.5 [overflow-wrap:anywhere]"
+          >
+            <dt class="font-semibold">{{ source.name }}</dt>
+            <dd>{{ sourceStatus(source) }}</dd>
+          </div>
+        </dl>
       </div>
-      <div class="bg-obs-control w-full flex items-stretch rounded-sm divide-x divide-obs-base">
-        <div class="px-2 py-1 flex items-center">
-          <div
-            class="shrink-0 rounded-full w-2 h-2"
-            :class="sceneStatus.source.himnoTitulo ? 'bg-status-success' : 'bg-status-danger'"
-          ></div>
-        </div>
-        <div class="px-2 py-1 min-w-0 grow flex flex-wrap gap-x-2">
-          himno_titulo
-          <span class="ms-auto opacity-60">Texto</span>
-        </div>
-      </div>
-      <div class="bg-obs-control w-full flex items-stretch rounded-sm divide-x divide-obs-base">
-        <div class="px-2 py-1 flex items-center">
-          <div
-            class="shrink-0 rounded-full w-2 h-2"
-            :class="sceneStatus.source.versoNumero ? 'bg-status-success' : 'bg-status-danger'"
-          ></div>
-        </div>
-        <div class="px-2 py-1 min-w-0 grow flex flex-wrap gap-x-2">
-          verso_numero
-          <span class="ms-auto opacity-60">Texto</span>
-        </div>
-      </div>
-      <div class="bg-obs-control w-full flex items-stretch rounded-sm divide-x divide-obs-base">
-        <div class="px-2 py-1 flex items-center">
-          <div
-            class="shrink-0 rounded-full w-2 h-2"
-            :class="sceneStatus.source.versoContenido ? 'bg-status-success' : 'bg-status-danger'"
-          ></div>
-        </div>
-        <div class="px-2 py-1 min-w-0 grow flex flex-wrap gap-x-2">
-          verso_contenido
-          <span class="ms-auto opacity-60">Texto</span>
-        </div>
-      </div>
-      <p v-if="!sceneStatus.scene" class="pt-1 pb-2">
-        La escena «{{ store.onSearchHymnScene }}» no existe en OBS. Selecciona tu escena en
-        Configuración o créala aquí.
+      <p v-if="hasConflict">
+        Renombra en OBS los recursos que ocupan esos nombres y actualiza la lista.
       </p>
-      <p v-else-if="Object.values(sceneStatus.source).some((v) => !v)" class="pt-1 pb-2">
-        Faltan fuentes de texto en esta escena. Puedes crearlas aquí.
+      <p v-else-if="sharedSources.length">
+        Las fuentes existentes que falten se compartirán entre escenas. Los cambios de texto y
+        estilo se verán en todas las escenas que las usen.
       </p>
-      <p v-else class="pt-1">✅ Todos los recursos están listos</p>
-    </div>
-    <template v-slot:footer>
-      <Message v-if="creationError" severity="error" :closable="false">{{ creationError }}</Message>
+      <p v-else-if="ready">Esta escena ya tiene las cuatro fuentes de texto.</p>
+    </fieldset>
+    <Message v-if="error" class="mt-3" severity="error" :closable="false">{{ error }}</Message>
+    <template #footer>
       <BaseButton
-        v-if="!sceneStatus.scene || Object.values(sceneStatus.source).some((v) => !v)"
+        v-if="hasConflict"
         class="ml-auto"
-        :disabled="creating"
-        @click="createSceneAndSources()"
+        :disabled="applying || !connected"
+        @click="loadInventory(true)"
       >
-        {{ creating ? 'Creando…' : 'Crear recursos' }}
+        Actualizar lista
+      </BaseButton>
+      <BaseButton
+        v-else-if="inventory"
+        class="ml-auto"
+        :disabled="applying || !connected || !sceneName || !!newNameError || hasConflict"
+        @click="applySetup"
+      >
+        {{ actionLabel }}
+      </BaseButton>
+      <BaseButton
+        v-else-if="!loading"
+        class="ml-auto"
+        :disabled="!connected"
+        @click="loadInventory()"
+      >
+        Reintentar
       </BaseButton>
     </template>
   </BasicDialog>

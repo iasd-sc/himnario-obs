@@ -1,23 +1,12 @@
 <script setup lang="ts">
 import AutoComplete from 'primevue/autocomplete'
 import Message from 'primevue/message'
-import { computed, ref } from 'vue'
-import { useQuery } from '@pinia/colada'
-import { useSettingsStore, defaultValues } from '../store'
-import sHymn from '../services/HymnService'
+import { computed, ref, watch } from 'vue'
+import { useHymnCatalog } from '../composables/hymn'
 import type { Hymn } from '../models/hymn'
 
 const emit = defineEmits<{ onPlayHymn: [number: number] }>()
-const store = useSettingsStore()
-const {
-  data,
-  isLoading: loading,
-  error,
-} = useQuery({
-  key: () => ['hymns', store.hymnalApiUrl || defaultValues.hymnalApiUrl],
-  query: () => sHymn.all(store.hymnalApiUrl || defaultValues.hymnalApiUrl),
-  staleTime: 300_000,
-})
+const { data, isLoading: loading, error } = useHymnCatalog()
 const query = ref<string | Hymn>('')
 const suggestions = ref<Hymn[]>([])
 const searcher = ref<InstanceType<typeof AutoComplete> & { hide: () => void }>()
@@ -37,6 +26,7 @@ const matches = computed(() => {
 function complete() {
   suggestions.value = [...matches.value]
 }
+watch(data, complete)
 function choose(hymn: Hymn) {
   emit('onPlayHymn', hymn.number)
 }
@@ -74,7 +64,8 @@ function submit() {
       size="small"
       input-class="w-full"
       scroll-height="min(160px,50dvh)"
-      empty-search-message="No se encontraron himnos"
+      :loading="loading && !data"
+      :empty-search-message="loading && !data ? 'Cargando himnos…' : 'No se encontraron himnos'"
       :pt="{ pcInputText: { root: { 'data-test': 'search-hymn' } } }"
       @complete="complete"
       @option-select="choose($event.value)"
@@ -83,10 +74,7 @@ function submit() {
         ><span data-test="hymn-item">{{ label(option) }}</span></template
       >
     </AutoComplete>
-    <Message v-if="loading" severity="info" class="text-xs" :closable="false"
-      >Cargando himnos…</Message
-    >
-    <Message v-else-if="error" severity="error" class="text-xs" :closable="false"
+    <Message v-if="error && !data" severity="error" class="text-xs" :closable="false"
       >No se pudo cargar la lista. Puedes buscar por número.</Message
     >
   </form>

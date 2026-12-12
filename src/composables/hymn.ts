@@ -1,8 +1,18 @@
 import { type Ref, ref } from 'vue'
-import { useQueryCache } from '@pinia/colada'
+import { useQuery, useQueryCache } from '@pinia/colada'
 import type { HymnSequence } from '../models/hymn.ts'
 import sHymn from '../services/HymnService.ts'
 import { defaultValues, useSettingsStore } from '../store.ts'
+
+export function useHymnCatalog() {
+  const store = useSettingsStore()
+  const host = () => (store.hymnalApiUrl || defaultValues.hymnalApiUrl).replace(/\/$/, '')
+  return useQuery({
+    key: () => ['hymns', host()],
+    query: () => sHymn.all(host()),
+    staleTime: Infinity,
+  })
+}
 
 export function useHymn() {
   const store = useSettingsStore()

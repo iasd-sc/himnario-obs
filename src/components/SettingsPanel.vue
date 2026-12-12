@@ -34,6 +34,13 @@ const themeOptions = [
 const { reconnect, connected, connecting } = useObs()
 
 const dialog = ref<InstanceType<typeof BasicDialog> | null>(null)
+function revealSection(event: Event) {
+  const section = event.target
+  if (section instanceof HTMLDetailsElement && section.open) {
+    section.scrollIntoView({ block: 'start' })
+  }
+}
+
 async function closeDialog() {
   store.$persist()
   void reconnect()
@@ -45,11 +52,10 @@ async function closeDialog() {
   <BaseButton class="grid place-items-center ml-auto" title="Configuración" @click="dialog?.open">
     <i class="pi pi-cog" aria-hidden="true" />
   </BaseButton>
-  <BasicDialog ref="dialog" title="Configuración" compact-header data-test="settings">
-    <div class="text-sm space-y-4">
-      <OfflineSettings />
-      <div class="mb-2">
-        <h3 class="font-bold">Al buscar:</h3>
+  <BasicDialog ref="dialog" title="Configuración" data-test="settings">
+    <div class="settings-sections text-sm" @toggle.capture="revealSection">
+      <details name="settings" open>
+        <summary>Al buscar</summary>
         <InputSwitch v-model="store.onlyInstrumental" id="oi">Solo instrumental</InputSwitch>
         <InputSwitch v-model="store.autoplayMusic" id="am">Autoreproducir música</InputSwitch>
         <InputSwitch v-model="store.autodriveVerses" id="av">Avance automático</InputSwitch>
@@ -60,16 +66,16 @@ async function closeDialog() {
           <label for="hs">Escena de himno</label>
           <InputSelect v-model="store.onSearchHymnScene" id="hs" :options="sceneOptions" />
         </div>
-      </div>
-      <div class="mb-2">
-        <h3 class="font-bold">Al terminar la música:</h3>
+      </details>
+      <details name="settings">
+        <summary>Al terminar la música</summary>
         <div class="flex flex-col gap-2">
           <label for="sc">Cambiar a escena</label>
           <InputSelect v-model="store.onMusicEndSwitchToScene" id="sc" :options="sceneOptions" />
         </div>
-      </div>
-      <div class="mb-2">
-        <h3 class="font-bold">Red:</h3>
+      </details>
+      <details name="settings">
+        <summary>Red</summary>
         <div class="flex flex-col gap-2">
           <div class="flex flex-wrap items-center justify-between gap-x-2 gap-y-1">
             <label for="ow">URL de OBS Websocket</label>
@@ -104,9 +110,9 @@ async function closeDialog() {
             :placeholder="defaultValues.hymnalApiUrl"
           />
         </div>
-      </div>
-      <div class="mb-3">
-        <h3 class="font-bold">Personalización:</h3>
+      </details>
+      <details name="settings">
+        <summary>Personalización</summary>
         <div class="flex flex-col gap-2">
           <label for="tm">Tema</label>
           <InputSelect v-model="themeMode" id="tm" :options="themeOptions" />
@@ -124,7 +130,11 @@ async function closeDialog() {
             en OBS: Herramientas → Scripts → +. El panel se conecta automáticamente.
           </p>
         </div>
-      </div>
+      </details>
+      <details name="settings">
+        <summary>Instalación y uso sin conexión</summary>
+        <OfflineSettings />
+      </details>
     </div>
     <template v-slot:footer>
       <AboutApp />

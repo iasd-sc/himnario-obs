@@ -101,8 +101,7 @@ async function download(audio: boolean) {
 </script>
 
 <template>
-  <section class="flex flex-col gap-2" aria-labelledby="offline-title">
-    <h3 id="offline-title" class="font-bold">Instalación y uso sin conexión</h3>
+  <div class="flex flex-col gap-2">
     <BaseButton v-if="installPrompt" title="Instalar Himnario" @click="install"
       >Instalar Himnario</BaseButton
     >
@@ -141,5 +140,5 @@ async function download(audio: boolean) {
       </p>
       <p role="status" aria-live="polite" class="text-xs">{{ message }}</p>
     </template>
-  </section>
+  </div>
 </template>

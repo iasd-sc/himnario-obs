@@ -11,6 +11,7 @@ const value = defineModel<string>()
     option-label="label"
     option-value="value"
     append-to="body"
+    scroll-height="min(200px, 40dvh)"
     size="small"
     class="min-w-0 w-full"
   />

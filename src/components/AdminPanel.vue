@@ -73,6 +73,11 @@ const volumePopover = ref<InstanceType<typeof Popover>>()
 const audioError = ref('')
 const obsError = ref('')
 const searchOpen = ref(false)
+async function focusHymnSearch() {
+  searchOpen.value = true
+  await nextTick()
+  document.querySelector<HTMLInputElement>('#hymn-search input')?.focus()
+}
 const lyricsViewport = ref<HTMLElement>()
 const lyricPadding = ref({ top: 0, bottom: 0 })
 let lyricObserver: ResizeObserver | undefined
@@ -362,11 +367,11 @@ async function showVerse(index: number) {
   <main class="music-deck">
     <header class="deck-header">
       <div class="track-info">
-        <span class="track-version">{{
-          hymnData ? 'Himno ' + String(hymnData.number).padStart(3, '0') : 'Himnario'
-        }}</span>
+        <span v-if="hymnData" class="track-version"
+          >Himno {{ String(hymnData.number).padStart(3, '0') }}</span
+        >
         <h1 data-test="hymn-title" :title="hymnData?.title">
-          {{ hymnData?.title || 'Elige un himno' }}
+          {{ hymnData?.title || 'Himnario' }}
         </h1>
       </div>
       <div v-if="!playlistsOpen && searchOpen" id="hymn-search" class="deck-search">
@@ -451,7 +456,9 @@ async function showVerse(index: number) {
           <span class="lyric-text">{{ line.content }}</span>
         </button>
         <div v-if="!lyricLines.length" class="preview-empty">
-          <p>Busca un himno</p>
+          <button type="button" @click="focusHymnSearch">
+            <i class="pi pi-search" aria-hidden="true" /> Buscar himno
+          </button>
           <span>Por número o título</span>
         </div>
       </div>

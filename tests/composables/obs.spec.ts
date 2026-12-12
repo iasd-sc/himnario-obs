@@ -1,5 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vite-plus/test'
+import { flushPromises, mount } from '@vue/test-utils'
 import OBSWebSocket from 'obs-websocket-js'
+import SetupScene from '../../src/components/SetupScene.vue'
 import { useObs } from '../../src/composables/obs'
 import { useSettingsStore } from '../../src/store'
 
@@ -49,6 +51,38 @@ beforeEach(async () => {
 })
 
 describe('Hymn output in normal and studio modes', () => {
+  it.each([false, true])(
+    'updates visible verses without transitioning or touching preview, auto-switch=%s',
+    async (autoSwitch) => {
+      studio = true
+      preview = 'Cámara'
+      useSettingsStore().onSearchSwitchToHymnScene = autoSwitch
+      const original = call.getMockImplementation()!
+      call.mockImplementation(async (request, data) => {
+        if (request === 'GetSceneItemList') {
+          return {
+            sceneItems: names.map((sourceName, sceneItemId) => ({
+              sourceName,
+              sceneItemId,
+              sceneItemEnabled: sourceName.startsWith('verso_'),
+            })),
+          } as never
+        }
+        return original(request, data)
+      })
+      await api.displayHymn(false, '2', 'Segundo verso')
+      await api.displayHymn(false, '3', 'Tercer verso')
+      expect(call).toHaveBeenCalledWith('SetInputSettings', {
+        inputName: 'verso_contenido',
+        inputSettings: { text: 'Tercer verso' },
+      })
+      expect(call).not.toHaveBeenCalledWith('SetSceneItemEnabled', expect.anything())
+      expect(call).not.toHaveBeenCalledWith('SetCurrentProgramScene', expect.anything())
+      expect(call).not.toHaveBeenCalledWith('SetCurrentPreviewScene', expect.anything())
+      expect(call).not.toHaveBeenCalledWith('TriggerStudioModeTransition')
+    },
+  )
+
   it('retries a failed connection automatically', async () => {
     vi.useFakeTimers()
     await api.disconnect()
@@ -220,6 +254,56 @@ describe('Hymn output in normal and studio modes', () => {
 })
 
 describe('Text source compatibility', () => {
+  it.each(['text_gdiplus_v3', 'text_gdiplus_v2', 'text_ft2_source_v2'])(
+    'creates and validates %s',
+    async (inputKind) => {
+      const original = call.getMockImplementation()!
+      call.mockImplementation(async (request, data) => {
+        if (request === 'GetInputKindList')
+          return { inputKinds: ['image_source', inputKind] } as never
+        if (request === 'GetSceneItemList')
+          return { sceneItems: names.map((sourceName) => ({ sourceName, inputKind })) } as never
+        return original(request, data)
+      })
+      await api.createSource('himno_numero')
+      expect(call).toHaveBeenCalledWith('CreateInput', {
+        sceneName: 'Himnario',
+        inputName: 'himno_numero',
+        inputKind,
+      })
+      await api.getSceneItems('Himnario')
+      const { useObsStore } = await import('../../src/store')
+      expect(Object.values(useObsStore().sceneStatus.source).every(Boolean)).toBe(true)
+    },
+  )
+  it.each([
+    ['text_gdiplus_v3', { extents: true, extents_wrap: true, extents_cx: 1690, extents_cy: 886 }],
+    ['text_ft2_source_v2', { custom_width: 1690, word_wrap: true }],
+  ])('creates %s lyrics with a fixed font size and word wrapping', async (inputKind, textArea) => {
+    call.mockImplementation(async (request) => {
+      if (request === 'GetInputKindList') return { inputKinds: [inputKind] } as never
+      if (request === 'GetVideoSettings') return { baseWidth: 1920, baseHeight: 1080 } as never
+      if (request === 'GetInputDefaultSettings')
+        return { defaultInputSettings: { font: { face: 'Default', size: 36 } } } as never
+      if (request === 'CreateInput') return { sceneItemId: 10 } as never
+      return {} as never
+    })
+
+    await api.createSource('verso_contenido')
+
+    expect(call).toHaveBeenCalledWith('CreateInput', {
+      sceneName: 'Himnario',
+      inputName: 'verso_contenido',
+      inputKind,
+      inputSettings: { ...textArea, font: { face: 'Default', size: 59 } },
+    })
+    expect(call).toHaveBeenCalledWith('SetSceneItemTransform', {
+      sceneName: 'Himnario',
+      sceneItemId: 10,
+      sceneItemTransform: { positionX: 115, positionY: 86, boundsType: 'OBS_BOUNDS_NONE' },
+    })
+  })
+
   it('finds reusable sources in other scenes, including groups', async () => {
     const inputKind = 'text_gdiplus_v3'
     call.mockImplementation(async (request, data) => {
@@ -262,28 +346,77 @@ describe('Text source compatibility', () => {
     })
   })
 
-  it.each(['text_gdiplus_v3', 'text_gdiplus_v2', 'text_ft2_source_v2'])(
-    'creates and validates %s',
-    async (inputKind) => {
+  it('removes the new lyrics item if its positioning fails', async () => {
+    call.mockImplementation(async (request) => {
+      if (request === 'GetInputKindList') return { inputKinds: ['text_gdiplus_v3'] } as never
+      if (request === 'GetVideoSettings') return { baseWidth: 1280, baseHeight: 720 } as never
+      if (request === 'GetInputDefaultSettings') return { defaultInputSettings: {} } as never
+      if (request === 'CreateInput') return { sceneItemId: 10 } as never
+      if (request === 'SetSceneItemTransform') throw new Error('Transform failed')
+      return {} as never
+    })
+
+    await expect(api.createSource('verso_contenido')).rejects.toThrow('Transform failed')
+    expect(call).toHaveBeenCalledWith('RemoveSceneItem', { sceneName: 'Himnario', sceneItemId: 10 })
+  })
+
+  it.each([
+    ['OBS_BOUNDS_SCALE_INNER', true, 'quita el ajuste en Límites'],
+    ['OBS_BOUNDS_NONE', false, 'activa el salto de línea'],
+    ['OBS_BOUNDS_NONE', true, ''],
+  ])(
+    'checks a complete scene with bounds=%s and wrapping=%s',
+    async (boundsType, wraps, warning) => {
+      await api.disconnect()
+      const inputKind = 'text_gdiplus_v3'
       const original = call.getMockImplementation()!
       call.mockImplementation(async (request, data) => {
-        if (request === 'GetInputKindList')
-          return { inputKinds: ['image_source', inputKind] } as never
         if (request === 'GetSceneItemList')
-          return { sceneItems: names.map((sourceName) => ({ sourceName, inputKind })) } as never
+          return { sceneItems: [{ sourceName: 'Letras', isGroup: true }] } as never
+        if (request === 'GetGroupSceneItemList')
+          return {
+            sceneItems: names.map((sourceName, sceneItemId) => ({
+              sourceName,
+              sceneItemId,
+              inputKind,
+            })),
+          } as never
+        if (request === 'GetGroupList') return { groups: ['Letras'] } as never
+        if (request === 'GetInputList')
+          return { inputs: names.map((inputName) => ({ inputName, inputKind })) } as never
+        if (request === 'GetInputSettings')
+          return {
+            inputKind,
+            inputSettings: {
+              extents: true,
+              extents_wrap: wraps,
+              extents_cx: 1690,
+              extents_cy: 886,
+            },
+          } as never
+        if (request === 'GetSceneItemTransform')
+          return { sceneItemTransform: { boundsType } } as never
         return original(request, data)
       })
-      await api.createSource('himno_numero')
-      expect(call).toHaveBeenCalledWith('CreateInput', {
-        sceneName: 'Himnario',
-        inputName: 'himno_numero',
-        inputKind,
+      const wrapper = mount(SetupScene)
+
+      await api.connect()
+      await flushPromises()
+
+      expect(call).toHaveBeenCalledWith('GetSceneItemTransform', {
+        sceneName: 'Letras',
+        sceneItemId: 3,
       })
-      await api.getSceneItems('Himnario')
-      const { useObsStore } = await import('../../src/store')
-      expect(Object.values(useObsStore().sceneStatus.source).every(Boolean)).toBe(true)
+      const dialog = wrapper.find('[role="dialog"]')
+      expect(dialog.exists()).toBe(Boolean(warning))
+      if (warning) {
+        expect(dialog.attributes('aria-label')).toBe('Configurar escena de himnos')
+        expect(dialog.text()).toContain(warning)
+        expect(dialog.text()).toContain('Usar esta escena')
+      }
     },
   )
+
   it('rejects non-text sources with required names', async () => {
     call.mockResolvedValue({
       sceneItems: names.map((sourceName) => ({ sourceName, inputKind: 'image_source' })),

@@ -367,6 +367,7 @@ describe('Text source compatibility', () => {
   ])(
     'checks a complete scene with bounds=%s and wrapping=%s',
     async (boundsType, wraps, warning) => {
+      const needsWrap = !wraps
       await api.disconnect()
       const inputKind = 'text_gdiplus_v3'
       const original = call.getMockImplementation()!
@@ -382,6 +383,15 @@ describe('Text source compatibility', () => {
             })),
           } as never
         if (request === 'GetGroupList') return { groups: ['Letras'] } as never
+        if (request === 'GetVideoSettings') return { baseWidth: 1280, baseHeight: 720 } as never
+        if (request === 'SetInputSettings') {
+          wraps = true
+          return {} as never
+        }
+        if (request === 'SetSceneItemTransform') {
+          boundsType = 'OBS_BOUNDS_NONE'
+          return {} as never
+        }
         if (request === 'GetInputList')
           return { inputs: names.map((inputName) => ({ inputName, inputKind })) } as never
         if (request === 'GetInputSettings')
@@ -413,6 +423,43 @@ describe('Text source compatibility', () => {
         expect(dialog.attributes('aria-label')).toBe('Configurar escena de himnos')
         expect(dialog.text()).toContain(warning)
         expect(dialog.text()).toContain('Usar esta escena')
+        call.mockClear()
+        await dialog
+          .findAll('button')
+          .find((button) => button.text() === 'Aplicar ajustes')!
+          .trigger('click')
+        await flushPromises()
+        expect(dialog.text()).toContain('Ajustes de letra verificados')
+        expect(dialog.text()).not.toContain(warning)
+        const writes = call.mock.calls.filter(([name]) => name.startsWith('Set'))
+        expect(writes).toEqual(
+          needsWrap
+            ? [
+                [
+                  'SetInputSettings',
+                  {
+                    inputName: 'verso_contenido',
+                    overlay: true,
+                    inputSettings: {
+                      extents: true,
+                      extents_wrap: true,
+                      extents_cx: 1690,
+                      extents_cy: 886,
+                    },
+                  },
+                ],
+              ]
+            : [
+                [
+                  'SetSceneItemTransform',
+                  {
+                    sceneName: 'Letras',
+                    sceneItemId: 3,
+                    sceneItemTransform: { boundsType: 'OBS_BOUNDS_NONE' },
+                  },
+                ],
+              ],
+        )
       }
     },
   )

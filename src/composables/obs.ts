@@ -209,6 +209,10 @@ export function useObs() {
       : inputSettings.word_wrap === true && Number(inputSettings.custom_width) >= 100
 
     return {
+      inputKind,
+      inputSettings,
+      owner,
+      sceneItemId,
       wraps,
       scales: !!transform && transform.sceneItemTransform.boundsType !== 'OBS_BOUNDS_NONE',
     }
@@ -312,15 +316,65 @@ export function useObs() {
     await obs.call('CreateSceneItem', { sceneName, sourceName })
   }
 
+  function lyricsArea(baseWidth: number, baseHeight: number) {
+    const positionX = Math.round(baseWidth * 0.06)
+    const positionY = Math.round(baseHeight * 0.08)
+    return {
+      positionX,
+      positionY,
+      width: baseWidth - 2 * positionX,
+      height: Math.round(baseHeight * 0.82),
+    }
+  }
+
+  async function applyLyricsLayout(sceneName: string) {
+    const layout = await inspectLyricsLayout(sceneName, true)
+    if (!layout || !isTextInput(layout.inputKind)) throw new Error('Fuente de texto no disponible')
+    const { inputKind, inputSettings, owner, sceneItemId, wraps, scales } = layout
+    if (!wraps) {
+      const { baseWidth, baseHeight } = await obs.call('GetVideoSettings')
+      const { width, height } = lyricsArea(baseWidth, baseHeight)
+      const patch: Record<string, boolean | number> = inputKind.startsWith('text_gdiplus')
+        ? {
+            extents: true,
+            extents_wrap: true,
+            extents_cx:
+              inputSettings.extents && Number(inputSettings.extents_cx) > 0
+                ? Number(inputSettings.extents_cx)
+                : width,
+            extents_cy:
+              inputSettings.extents && Number(inputSettings.extents_cy) > 0
+                ? Number(inputSettings.extents_cy)
+                : height,
+          }
+        : {
+            word_wrap: true,
+            custom_width:
+              Number(inputSettings.custom_width) >= 100
+                ? Number(inputSettings.custom_width)
+                : Math.min(width, 4096),
+          }
+      await obs.call('SetInputSettings', {
+        inputName: hymnSources.versoContenido,
+        inputSettings: patch,
+        overlay: true,
+      })
+    }
+    if (scales && typeof sceneItemId === 'number') {
+      await obs.call('SetSceneItemTransform', {
+        sceneName: owner,
+        sceneItemId,
+        sceneItemTransform: { boundsType: 'OBS_BOUNDS_NONE' },
+      })
+    }
+  }
+
   async function createLyricsSource(sceneName: string, inputKind: string) {
     const [{ baseWidth, baseHeight }, { defaultInputSettings }] = await Promise.all([
       obs.call('GetVideoSettings'),
       obs.call('GetInputDefaultSettings', { inputKind }),
     ])
-    const positionX = Math.round(baseWidth * 0.06)
-    const positionY = Math.round(baseHeight * 0.08)
-    const width = baseWidth - 2 * positionX
-    const height = Math.round(baseHeight * 0.82)
+    const { positionX, positionY, width, height } = lyricsArea(baseWidth, baseHeight)
     const size = Math.max(1, Math.round(Math.min(baseHeight, (baseWidth * 9) / 16) * 0.055))
     const textArea: Record<string, boolean | number> = inputKind.startsWith('text_gdiplus')
       ? { extents: true, extents_wrap: true, extents_cx: width, extents_cy: height }
@@ -398,6 +452,7 @@ export function useObs() {
     createSource,
     addExistingSource,
     inspectLyricsLayout,
+    applyLyricsLayout,
     inspectSceneSetup,
   }
 }

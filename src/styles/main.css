@@ -155,13 +155,20 @@ body {
   gap: 6px;
   color: var(--p-text-muted-color);
 }
-.preview-empty > i {
-  display: none;
-}
-.preview-empty > p {
+.preview-empty > button {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 12px;
+  border-radius: 6px;
+  background: var(--p-content-hover-background);
+  cursor: pointer;
   color: var(--p-text-color);
-  font-size: 22px;
+  font-size: 15px;
   font-weight: 500;
+}
+.preview-empty > button:hover {
+  color: var(--p-primary-color);
 }
 .preview-empty > span {
   font-size: 13px;
@@ -395,6 +402,14 @@ body {
   .transport-row .p-button {
     min-height: 32px;
   }
+  .transport-row .p-button:not(.play-button) .pi {
+    font-size: 16px;
+  }
+  .preview-empty {
+    height: 100%;
+    place-content: center;
+    justify-items: center;
+  }
   .transport-row .play-button {
     min-height: 34px;
     min-width: 100px;
@@ -407,7 +422,8 @@ body {
     justify-content: start;
     gap: 4px;
     margin: 0;
-    font-size: 10px;
+    padding-right: 0;
+    font-size: 12px;
   }
   .time-row > span + span::before {
     content: '/';
@@ -426,6 +442,9 @@ body {
   }
 }
 @media (max-height: 400px) and (max-width: 380px) {
+  .track-info {
+    display: block;
+  }
   .transport-row .play-button {
     min-width: 34px;
     width: 34px;
@@ -470,6 +489,12 @@ body {
   border-color: var(--p-content-border-color);
   box-shadow: 0 12px 32px rgb(0 0 0 / 0.18);
 }
+.p-dialog {
+  --dialog-inset: 8px;
+  width: calc(100% - 2 * var(--dialog-inset));
+  max-height: calc(100dvh - 2 * var(--dialog-inset));
+  overflow-wrap: anywhere;
+}
 .p-dialog .p-dialog-header {
   padding: 18px 20px 12px;
 }
@@ -479,12 +504,147 @@ body {
   letter-spacing: -0.025em;
 }
 .p-dialog .p-dialog-content {
+  min-height: 0;
   padding-inline: 20px;
   scrollbar-width: thin;
   scrollbar-color: var(--p-content-border-color) transparent;
 }
 .p-dialog .p-dialog-footer {
+  flex-wrap: wrap;
   padding: 12px 20px 18px;
+}
+.p-dialog .p-dialog-footer .p-button {
+  max-width: 100%;
+  white-space: normal;
+}
+@media (max-width: 440px), (max-height: 460px) {
+  .p-dialog.p-component {
+    --dialog-inset: 4px;
+    border-radius: 10px;
+    font-size: 14px;
+  }
+  .p-dialog .p-dialog-header {
+    gap: 6px;
+    padding: 5px 6px 5px 12px;
+    border-bottom: 1px solid var(--p-content-border-color);
+  }
+  .p-dialog .p-dialog-title {
+    font-size: 15px;
+    line-height: 1.25;
+  }
+  .p-dialog .p-dialog-content {
+    padding: 10px 12px;
+  }
+  .p-dialog .p-dialog-footer {
+    gap: 6px;
+    padding: 6px 10px;
+    border-top: 1px solid var(--p-content-border-color);
+  }
+  .p-dialog .p-dialog-footer .p-button {
+    flex-shrink: 1;
+    padding: 6px 10px;
+    line-height: 1.25;
+  }
+  .p-dialog .p-dialog-content label:has(.p-toggleswitch) {
+    padding-block: 5px;
+  }
+  .p-dialog .p-toggleswitch {
+    flex-shrink: 0;
+  }
+  .p-dialog .p-inputtext,
+  .p-dialog .p-select {
+    min-width: 0;
+    max-width: 100%;
+  }
+}
+.settings-sections details + details {
+  border-top: 1px solid var(--p-content-border-color);
+}
+.settings-sections summary {
+  cursor: pointer;
+  padding-block: 7px;
+  font-weight: 600;
+}
+.settings-sections summary::marker {
+  color: var(--p-text-muted-color);
+}
+.settings-sections details[open] {
+  padding-bottom: 10px;
+}
+.settings-sections details > div + div {
+  margin-top: 8px;
+}
+@media (max-width: 360px), (max-height: 320px) and (max-width: 460px) {
+  .p-dialog.p-component {
+    --dialog-inset: 0px;
+    height: 100dvh;
+    max-width: 100%;
+    border: 0;
+    border-radius: 0;
+  }
+  .p-dialog .p-dialog-header {
+    padding: 2px 5px 2px 10px;
+  }
+  .p-dialog .p-dialog-content {
+    flex: 1;
+    padding: 4px 10px;
+  }
+  .p-dialog .p-dialog-footer {
+    padding: 3px 8px;
+  }
+  .p-dialog .p-dialog-footer .p-button {
+    min-height: 28px;
+    padding: 4px 9px;
+  }
+  .p-dialog .p-dialog-content label:has(.p-toggleswitch) {
+    padding-block: 4px;
+  }
+  .settings-sections {
+    font-size: 13px;
+    line-height: 18px;
+  }
+  .settings-sections summary {
+    padding-block: 5px;
+  }
+  .settings-sections details > div {
+    gap: 4px;
+  }
+}
+@media (pointer: fine) and (max-height: 499px) {
+  .p-dialog .p-dialog-close-button {
+    min-width: 24px;
+    min-height: 24px;
+    width: 24px;
+    height: 24px;
+    padding: 0;
+  }
+  .p-dialog .p-dialog-close-button .p-icon {
+    width: 11px;
+    height: 11px;
+  }
+  .p-dialog .p-inputtext,
+  .deck-search .p-inputtext,
+  .playlist-toolbar .p-inputtext,
+  .p-select .p-select-label {
+    padding: 4px 8px;
+    font-size: 12px;
+    line-height: 18px;
+  }
+  .p-select .p-select-dropdown,
+  .playlist-toolbar .p-autocomplete-dropdown {
+    width: 26px;
+    min-width: 26px;
+    min-height: 26px;
+    padding: 0;
+  }
+  .p-select-overlay .p-select-option,
+  .p-autocomplete-overlay .p-autocomplete-option {
+    padding: 4px 8px;
+    font-size: 12px;
+    line-height: 18px;
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
 }
 .p-dialog .p-inputtext,
 .p-dialog .p-select {

@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { ref } from 'vue'
 import Dialog from 'primevue/dialog'
-defineProps<{ title: string; compactHeader?: boolean }>()
+defineProps<{ title: string }>()
 const visible = ref(false)
 function open() {
   visible.value = true
@@ -19,8 +19,7 @@ defineExpose({ open, close })
     :header="title"
     :aria-label="title || 'Detalles'"
     :close-button-props="{ 'aria-label': 'Cerrar', title: 'Cerrar' }"
-    class="w-[calc(100%-1rem)] max-w-[440px]"
-    :style="{ maxHeight: 'calc(100dvh - 1rem)' }"
+    class="max-w-[440px]"
   >
     <template v-if="$slots.header" #header><slot name="header" /></template>
     <slot />

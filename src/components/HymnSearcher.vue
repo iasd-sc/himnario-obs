@@ -59,7 +59,7 @@ function submit() {
       :auto-option-focus="false"
       append-to="body"
       aria-label="Buscar himno por número o título"
-      placeholder="Número o título del himno"
+      placeholder="Buscar himno"
       fluid
       size="small"
       input-class="w-full"

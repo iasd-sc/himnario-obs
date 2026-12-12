@@ -16,6 +16,7 @@ const {
   connected,
   getSceneItems,
   inspectLyricsLayout,
+  applyLyricsLayout,
   inspectSceneSetup,
   createScene,
   createSource,
@@ -31,6 +32,8 @@ const selectedScene = ref('')
 const newSceneName = ref('')
 const loading = ref(false)
 const applying = ref(false)
+const fixing = ref(false)
+const fixed = ref(false)
 const error = ref('')
 const lyricsLayout = ref<Awaited<ReturnType<typeof inspectLyricsLayout>>>()
 const lyricsCheckFailed = ref(false)
@@ -91,6 +94,7 @@ watch(
   [connected, inventory, selectedScene],
   async ([isConnected, current, scene], _, onCleanup) => {
     lyricsLayout.value = undefined
+    fixed.value = false
     lyricsCheckFailed.value = false
     if (
       !isConnected ||
@@ -170,6 +174,25 @@ async function loadInventory(preserveSelection = false) {
   }
 }
 
+async function fixLyrics() {
+  if (fixing.value || applying.value || !connected.value || !hasLyricsWarning.value) return
+  const scene = selectedScene.value
+  fixing.value = true
+  error.value = ''
+  try {
+    await applyLyricsLayout(scene)
+    const layout = await inspectLyricsLayout(scene, true)
+    if (!connected.value || selectedScene.value !== scene) return
+    lyricsLayout.value = layout
+    if (!layout || hasLyricsWarning.value) throw new Error()
+    fixed.value = true
+  } catch {
+    error.value = 'No se pudieron confirmar todos los ajustes en OBS. Vuelve a comprobar la fuente.'
+  } finally {
+    fixing.value = false
+  }
+}
+
 async function applySetup() {
   const target = sceneName.value
   if (applying.value || !connected.value || !target || newNameError.value || hasConflict.value)
@@ -229,7 +252,7 @@ async function applySetup() {
     <p v-if="loading" class="text-sm" role="status">Buscando las fuentes en OBS…</p>
     <fieldset
       v-else-if="inventory"
-      :disabled="applying || !connected"
+      :disabled="fixing || applying || !connected"
       class="min-w-0 space-y-3 text-sm"
     >
       <div class="space-y-1">
@@ -240,7 +263,7 @@ async function applySetup() {
           id="setup-scene"
           v-model="selectedScene"
           :options="sceneOptions"
-          :disabled="applying || !connected"
+          :disabled="fixing || applying || !connected"
           aria-labelledby="setup-scene-label"
         />
       </div>
@@ -285,8 +308,15 @@ async function applySetup() {
         </p>
         <p v-if="!lyricsLayout?.wraps">
           En las propiedades de la fuente, define el ancho del texto y activa el salto de línea.
+          Estos cambios se verán en todas las escenas que usen la fuente.
         </p>
+        <BaseButton class="mt-2" :disabled="fixing || applying || !connected" @click="fixLyrics">
+          {{ fixing ? 'Aplicando…' : 'Aplicar ajustes' }}
+        </BaseButton>
       </Message>
+      <Message v-if="fixed" severity="success" :closable="false"
+        >Ajustes de letra verificados en OBS.</Message
+      >
       <Message v-if="lyricsCheckFailed" severity="warn" :closable="false">
         No se pudo comprobar el ajuste de la letra en OBS.
       </Message>
@@ -295,7 +325,7 @@ async function applySetup() {
     <template #footer>
       <BaseButton
         v-if="!hasConflict && (lyricsCheckFailed || hasLyricsWarning)"
-        :disabled="applying || !connected"
+        :disabled="fixing || applying || !connected"
         @click="loadInventory(true)"
       >
         Volver a comprobar
@@ -303,7 +333,7 @@ async function applySetup() {
       <BaseButton
         v-if="hasConflict"
         class="ml-auto"
-        :disabled="applying || !connected"
+        :disabled="fixing || applying || !connected"
         @click="loadInventory(true)"
       >
         Actualizar lista
@@ -311,7 +341,7 @@ async function applySetup() {
       <BaseButton
         v-else-if="inventory"
         class="ml-auto"
-        :disabled="applying || !connected || !sceneName || !!newNameError || hasConflict"
+        :disabled="fixing || applying || !connected || !sceneName || !!newNameError || hasConflict"
         @click="applySetup"
       >
         {{ actionLabel }}

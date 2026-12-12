@@ -9,7 +9,19 @@ import BaseButton from './commons/BaseButton.vue'
 
 const store = useSettingsStore()
 const obsStore = useObsStore()
+<<<<<<< Updated upstream
 const sceneStatus = obsStore.sceneStatus
+=======
+const {
+  connected,
+  getSceneItems,
+  inspectLyricsLayout,
+  inspectSceneSetup,
+  createScene,
+  createSource,
+  addExistingSource,
+} = useObs()
+>>>>>>> Stashed changes
 
 const { on, connected, getSceneItems, createScene, createSource } = useObs()
 
@@ -17,6 +29,20 @@ const creating = ref(false)
 const creationError = ref('')
 
 const dialog = ref<InstanceType<typeof BasicDialog> | null>(null)
+<<<<<<< Updated upstream
+=======
+const inventory = ref<Inventory>()
+const selectedScene = ref('')
+const newSceneName = ref('')
+const loading = ref(false)
+const applying = ref(false)
+const error = ref('')
+const lyricsLayout = ref<Awaited<ReturnType<typeof inspectLyricsLayout>>>()
+const lyricsCheckFailed = ref(false)
+const hasLyricsWarning = computed(() =>
+  Boolean(lyricsLayout.value && (!lyricsLayout.value.wraps || lyricsLayout.value.scales)),
+)
+>>>>>>> Stashed changes
 
 watch(connected, async (connected) => {
   if (!connected) {
@@ -25,12 +51,55 @@ watch(connected, async (connected) => {
   if (sceneStatus.scene && Object.values(sceneStatus.source).every((v) => v)) {
     return
   }
+<<<<<<< Updated upstream
+=======
+  return selectedScene.value ? 'Crear fuentes' : 'Crear escena y fuentes'
+})
+
+watch(connected, async (isConnected, _, onCleanup) => {
+  if (!isConnected) return
+  let stale = false
+  onCleanup(() => (stale = true))
+  const { scene, source } = obsStore.sceneStatus
+  if (scene && Object.values(source).every(Boolean)) {
+    const layout = await inspectLyricsLayout(store.onSearchHymnScene).catch(() => undefined)
+    if (stale || !layout || (layout.wraps && !layout.scales)) return
+  }
+>>>>>>> Stashed changes
   dialog.value?.open()
 })
 
+<<<<<<< Updated upstream
 on('SceneListChanged', checkScene)
 on('SceneItemCreated', checkSource)
 on('SceneItemRemoved', checkSource)
+=======
+watch(
+  [connected, inventory, selectedScene],
+  async ([isConnected, current, scene], _, onCleanup) => {
+    lyricsLayout.value = undefined
+    lyricsCheckFailed.value = false
+    if (
+      !isConnected ||
+      !current?.sources.some((source) => source.name === 'verso_contenido' && source.compatible)
+    )
+      return
+
+    let stale = false
+    onCleanup(() => (stale = true))
+    try {
+      const layout = await inspectLyricsLayout(scene, true)
+      if (!stale) lyricsLayout.value = layout
+    } catch {
+      if (!stale) lyricsCheckFailed.value = true
+    }
+  },
+)
+
+watch([selectedScene, newSceneName], () => {
+  error.value = ''
+})
+>>>>>>> Stashed changes
 
 function checkScene({ scenes }: OBSEventTypes['SceneListChanged']) {
   sceneStatus.scene = scenes.some((scene) => scene.sceneName === store.onSearchHymnScene)
@@ -145,12 +214,43 @@ async function createSceneAndSources() {
       <p v-else-if="Object.values(sceneStatus.source).some((v) => !v)" class="pt-1 pb-2">
         Faltan fuentes de texto en esta escena. Puedes crearlas aquí.
       </p>
+<<<<<<< Updated upstream
       <p v-else class="pt-1">✅ Todos los recursos están listos</p>
     </div>
     <template v-slot:footer>
       <Message v-if="creationError" severity="error" :closable="false">{{ creationError }}</Message>
       <BaseButton
         v-if="!sceneStatus.scene || Object.values(sceneStatus.source).some((v) => !v)"
+=======
+      <p v-else-if="ready">Esta escena ya tiene las cuatro fuentes de texto.</p>
+      <Message v-if="hasLyricsWarning" severity="warn" :closable="false">
+        <p>
+          La fuente «verso_contenido» puede mostrar la letra con tamaños distintos o fuera de su
+          zona.
+        </p>
+        <p v-if="lyricsLayout?.scales">
+          En OBS, abre Editar transformación y quita el ajuste en Límites.
+        </p>
+        <p v-if="!lyricsLayout?.wraps">
+          En las propiedades de la fuente, define el ancho del texto y activa el salto de línea.
+        </p>
+      </Message>
+      <Message v-if="lyricsCheckFailed" severity="warn" :closable="false">
+        No se pudo comprobar el ajuste de la letra en OBS.
+      </Message>
+    </fieldset>
+    <Message v-if="error" class="mt-3" severity="error" :closable="false">{{ error }}</Message>
+    <template #footer>
+      <BaseButton
+        v-if="!hasConflict && (lyricsCheckFailed || hasLyricsWarning)"
+        :disabled="applying || !connected"
+        @click="loadInventory(true)"
+      >
+        Volver a comprobar
+      </BaseButton>
+      <BaseButton
+        v-if="hasConflict"
+>>>>>>> Stashed changes
         class="ml-auto"
         :disabled="creating"
         @click="createSceneAndSources()"

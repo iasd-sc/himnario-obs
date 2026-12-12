@@ -36,6 +36,15 @@ export function isTextInput(kind: unknown): boolean {
   return typeof kind === 'string' && /^text_(gdiplus|ft2_source)(?:_v\d+)?$/.test(kind)
 }
 
+const hymnSources = {
+  himnoNumero: 'himno_numero',
+  himnoTitulo: 'himno_titulo',
+  versoNumero: 'verso_numero',
+  versoContenido: 'verso_contenido',
+} as const
+
+type HymnSource = (typeof hymnSources)[keyof typeof hymnSources]
+
 export function useObs() {
   const store = useSettingsStore()
   const obsStore = useObsStore()
@@ -153,44 +162,32 @@ export function useObs() {
   async function getScenes() {
     const { scenes } = await obs.call('GetSceneList')
     obsStore.sceneList = scenes
+    return scenes
+  }
+
+  async function readSceneItems(sceneName: string) {
+    const { sceneItems } = await obs.call('GetSceneItemList', { sceneName })
+    const items = sceneItems.filter((item) => !item.isGroup)
+    for (const item of sceneItems) {
+      if (!item.isGroup) continue
+      const group = await obs.call('GetGroupSceneItemList', {
+        sceneName: item.sourceName as string,
+      })
+      items.push(...group.sceneItems.map((child) => ({ ...child, groupName: item.sourceName })))
+    }
+    return items
   }
 
   async function getSceneItems(sceneName: string) {
-    let { sceneItems } = await obs.call('GetSceneItemList', { sceneName })
-    // Get group scene items
-    const groupSceneItems = []
-    for (const item of sceneItems) {
-      if (!item.isGroup) {
-        continue
-      }
-      const { sceneItems } = await obs.call('GetGroupSceneItemList', {
-        sceneName: item.sourceName as string,
-      })
-      sceneItems.map((i) => {
-        i.groupName = item.sourceName
-        return i
-      })
-      groupSceneItems.push(...sceneItems)
-    }
-    sceneItems = sceneItems.filter((item) => !item.isGroup)
-    sceneItems.push(...groupSceneItems)
-    // Set source list
+    const sceneItems = await readSceneItems(sceneName)
     obsStore.sourceList = sceneItems
-    const sources = {
-      himnoNumero: 'himno_numero',
-      himnoTitulo: 'himno_titulo',
-      versoNumero: 'verso_numero',
-      versoContenido: 'verso_contenido',
-    } as const
-    for (const key of Object.keys(sources) as (keyof typeof sources)[]) {
+    for (const key of Object.keys(hymnSources) as (keyof typeof hymnSources)[]) {
       sceneStatus.source[key] = sceneItems.some(
-        (item) => item.sourceName === sources[key] && isTextInput(item.inputKind),
+        (item) => item.sourceName === hymnSources[key] && isTextInput(item.inputKind),
       )
     }
   }
 
-<<<<<<< Updated upstream
-=======
   async function inspectLyricsLayout(sceneName: string, includeShared = false) {
     const inputName = hymnSources.versoContenido
     const items = sceneName ? await readSceneItems(sceneName) : []
@@ -245,7 +242,6 @@ export function useObs() {
     return { sceneNames, occupiedNames, sources, completeScenes }
   }
 
->>>>>>> Stashed changes
   async function waitForTransition() {
     const deadline = Date.now() + 30_000
     do {
@@ -308,15 +304,10 @@ export function useObs() {
     })
   }
 
-  async function createScene() {
-    await obs.call('CreateScene', { sceneName: store.onSearchHymnScene })
+  async function createScene(sceneName = store.onSearchHymnScene) {
+    await obs.call('CreateScene', { sceneName })
   }
 
-<<<<<<< Updated upstream
-  async function createSource(
-    inputName: 'himno_numero' | 'himno_titulo' | 'verso_numero' | 'verso_contenido',
-  ) {
-=======
   async function addExistingSource(sceneName: string, sourceName: HymnSource) {
     await obs.call('CreateSceneItem', { sceneName, sourceName })
   }
@@ -359,7 +350,6 @@ export function useObs() {
   }
 
   async function createSource(inputName: HymnSource, sceneName = store.onSearchHymnScene) {
->>>>>>> Stashed changes
     try {
       const { inputKinds } = await obs.call('GetInputKindList')
       const inputKind = inputKinds.filter(isTextInput).sort((a, b) => {
@@ -374,7 +364,7 @@ export function useObs() {
         return
       }
       await obs.call('CreateInput', {
-        sceneName: store.onSearchHymnScene,
+        sceneName,
         inputName,
         inputKind,
       })
@@ -406,11 +396,8 @@ export function useObs() {
     setSourceText,
     createScene,
     createSource,
-<<<<<<< Updated upstream
-=======
     addExistingSource,
     inspectLyricsLayout,
     inspectSceneSetup,
->>>>>>> Stashed changes
   }
 }

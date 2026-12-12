@@ -4,7 +4,7 @@ import { animateScroll } from '../utils/animateScroll'
 import Popover from 'primevue/popover'
 import Message from 'primevue/message'
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
-import { useHymn } from '../composables/hymn'
+import { useHymn, useHymnCatalog } from '../composables/hymn'
 import { useObs } from '../composables/obs'
 import { useScrub } from '../composables/scrub'
 import { usePlayer } from '../composables/player'
@@ -44,6 +44,7 @@ async function selectPlaylistEntry(listId: string, entry: PlaylistEntry) {
 
 const { connect, connected, setCurrentScene, displayHymn } = useObs()
 
+useHymnCatalog()
 const { hymnIndex, hymnData, searchHymn, fileUrl } = useHymn()
 
 const { onTimeUpdate, onEnded, player: playerElement, ...player } = usePlayer()

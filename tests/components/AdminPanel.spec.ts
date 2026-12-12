@@ -29,6 +29,7 @@ describe('AdminPanel component', () => {
   let wrapper: VueWrapper
 
   beforeEach(async () => {
+    vi.mocked(sHymn.all).mockClear()
     wrapper = mount(AdminPanel)
   })
 
@@ -38,6 +39,20 @@ describe('AdminPanel component', () => {
     await flushPromises()
     expect(wrapper.get('label[for="ow"]').element.parentElement?.textContent).toContain('Conectado')
     expect(wrapper.find('[aria-label="Conexión con OBS"]').exists()).toBe(false)
+  })
+
+  it('reuses the preloaded catalog after an hour and a window focus change', async () => {
+    await flushPromises()
+    expect(sHymn.all).toHaveBeenCalledTimes(1)
+    const now = vi.spyOn(Date, 'now').mockReturnValue(Date.now() + 3_600_000)
+    try {
+      document.dispatchEvent(new Event('visibilitychange'))
+      await wrapper.get('[title="Buscar himno"]').trigger('click')
+      await flushPromises()
+      expect(sHymn.all).toHaveBeenCalledTimes(1)
+    } finally {
+      now.mockRestore()
+    }
   })
 
   it('searches a hymn', async () => {

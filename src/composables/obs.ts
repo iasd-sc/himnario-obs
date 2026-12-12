@@ -59,6 +59,7 @@ export function useObs() {
     const update = displayQueue.then(async () => {
       if (!connected.value || !sceneName) return
       await getSceneItems(sceneName)
+      let visibilityChanged = false
       await setSourceText(title ? 'himno_numero' : 'verso_numero', number)
       await setSourceText(title ? 'himno_titulo' : 'verso_contenido', text)
       for (const [name, visible] of [
@@ -67,15 +68,25 @@ export function useObs() {
         ['verso_numero', !title],
         ['verso_contenido', !title],
       ] as const) {
+        const item = obsStore.sourceList.find((source) => source.sourceName === name)
+        if (!item || item.sceneItemEnabled === visible) continue
+        visibilityChanged = true
         await setSourceVisibility(name, visible, sceneName)
       }
+      const { currentProgramSceneName } = await obs.call('GetCurrentProgramScene')
       if (switchToScene) {
-        await setCurrentScene(sceneName)
+        if (currentProgramSceneName !== sceneName) {
+          await setCurrentScene(sceneName)
+          return
+        }
+      }
+      // Text inputs are shared with Studio Mode's program copy. Updating a
+      // verse already on screen needs no scene transition (or preview swap).
+      if (!visibilityChanged) {
         return
       }
       const { studioModeEnabled } = await obs.call('GetStudioModeEnabled')
       if (!studioModeEnabled) return
-      const { currentProgramSceneName } = await obs.call('GetCurrentProgramScene')
       if (currentProgramSceneName === sceneName) {
         // Refresh the studio-mode copy of this scene, never transition whatever
         // unrelated scene the operator happens to have selected in Preview.
@@ -177,6 +188,32 @@ export function useObs() {
     }
   }
 
+  async function inspectLyricsLayout(sceneName: string, includeShared = false) {
+    const inputName = hymnSources.versoContenido
+    const items = sceneName ? await readSceneItems(sceneName) : []
+    const item = items.find((item) => item.sourceName === inputName && isTextInput(item.inputKind))
+    if (!item && !includeShared) return
+    const sceneItemId = item?.sceneItemId
+    const owner = typeof item?.groupName === 'string' ? item.groupName : sceneName
+
+    const [{ inputKind, inputSettings }, transform] = await Promise.all([
+      obs.call('GetInputSettings', { inputName }),
+      typeof sceneItemId === 'number' &&
+        obs.call('GetSceneItemTransform', { sceneName: owner, sceneItemId }),
+    ])
+    const wraps = inputKind.startsWith('text_gdiplus')
+      ? inputSettings.extents === true &&
+        inputSettings.extents_wrap === true &&
+        Number(inputSettings.extents_cx) > 0 &&
+        Number(inputSettings.extents_cy) > 0
+      : inputSettings.word_wrap === true && Number(inputSettings.custom_width) >= 100
+
+    return {
+      wraps,
+      scales: !!transform && transform.sceneItemTransform.boundsType !== 'OBS_BOUNDS_NONE',
+    }
+  }
+
   async function inspectSceneSetup() {
     const [scenes, { inputs }, { groups }] = await Promise.all([
       getScenes(),
@@ -275,6 +312,43 @@ export function useObs() {
     await obs.call('CreateSceneItem', { sceneName, sourceName })
   }
 
+  async function createLyricsSource(sceneName: string, inputKind: string) {
+    const [{ baseWidth, baseHeight }, { defaultInputSettings }] = await Promise.all([
+      obs.call('GetVideoSettings'),
+      obs.call('GetInputDefaultSettings', { inputKind }),
+    ])
+    const positionX = Math.round(baseWidth * 0.06)
+    const positionY = Math.round(baseHeight * 0.08)
+    const width = baseWidth - 2 * positionX
+    const height = Math.round(baseHeight * 0.82)
+    const size = Math.max(1, Math.round(Math.min(baseHeight, (baseWidth * 9) / 16) * 0.055))
+    const textArea: Record<string, boolean | number> = inputKind.startsWith('text_gdiplus')
+      ? { extents: true, extents_wrap: true, extents_cx: width, extents_cy: height }
+      : { custom_width: Math.min(width, 4096), word_wrap: true }
+
+    const { sceneItemId } = await obs.call('CreateInput', {
+      sceneName,
+      inputName: hymnSources.versoContenido,
+      inputKind,
+      inputSettings: {
+        ...textArea,
+        font: { ...(defaultInputSettings.font as Record<string, unknown>), size },
+      },
+    })
+
+    try {
+      await obs.call('SetSceneItemTransform', {
+        sceneName,
+        sceneItemId,
+        sceneItemTransform: { positionX, positionY, boundsType: 'OBS_BOUNDS_NONE' },
+      })
+    } catch (error) {
+      // Remove only the item created here so the setup can be retried.
+      await obs.call('RemoveSceneItem', { sceneName, sceneItemId }).catch(() => {})
+      throw error
+    }
+  }
+
   async function createSource(inputName: HymnSource, sceneName = store.onSearchHymnScene) {
     try {
       const { inputKinds } = await obs.call('GetInputKindList')
@@ -285,6 +359,10 @@ export function useObs() {
         )
       })[0]
       if (!inputKind) throw new Error('OBS no ofrece un tipo de fuente de texto compatible.')
+      if (inputName === hymnSources.versoContenido) {
+        await createLyricsSource(sceneName, inputKind)
+        return
+      }
       await obs.call('CreateInput', {
         sceneName,
         inputName,
@@ -319,6 +397,7 @@ export function useObs() {
     createScene,
     createSource,
     addExistingSource,
+    inspectLyricsLayout,
     inspectSceneSetup,
   }
 }

@@ -8,7 +8,7 @@ const settingsDefaults = {
   autoplayMusic: false,
   autodriveVerses: true,
   onSearchSwitchToHymnScene: false,
-  onSearchHymnScene: 'Himnario',
+  onSearchHymnScene: '',
   onMusicEndSwitchToScene: '',
   obsWebsocketUrl: '',
   musicHostUrl: '',

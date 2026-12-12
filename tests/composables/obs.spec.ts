@@ -22,6 +22,7 @@ afterEach(async () => {
 })
 
 beforeEach(async () => {
+  useSettingsStore().onSearchHymnScene = 'Himnario'
   studio = false
   program = 'Himnario'
   preview = 'Himnario'

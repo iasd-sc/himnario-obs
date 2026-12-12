@@ -94,6 +94,8 @@ describe('AdminPanel component', () => {
   })
 
   it('seeks to a clicked verse and continues automatic lyric synchronization', async () => {
+    const store = useSettingsStore()
+    store.onSearchHymnScene = 'Himnario'
     vi.mocked(sHymn.byNumber).mockResolvedValueOnce({
       id: 1,
       number: 1,
@@ -114,9 +116,38 @@ describe('AdminPanel component', () => {
     await wrapper.get('[role="combobox"]').setValue('1')
     await wrapper.get('form').trigger('submit')
     await flushPromises()
-    const store = useSettingsStore()
+    const obsCall = vi.mocked(OBSWebSocket.prototype.call)
+    const callsBeforePlayback = obsCall.mock.calls.length
+    const audio = wrapper.get('audio').element
+    const play = vi.spyOn(audio, 'play').mockResolvedValueOnce(undefined)
+    await wrapper.get('[title="Reproducir música"]').trigger('click')
+    expect(play).toHaveBeenCalledOnce()
+    await wrapper.get('audio').trigger('timeupdate')
+    audio.currentTime = 0.9
+    await wrapper.get('audio').trigger('timeupdate')
+    await flushPromises()
+    expect(wrapper.find('.active-verse').exists()).toBe(false)
+    const introduction = wrapper.get<HTMLButtonElement>('button.lyric-introduction')
+    expect(introduction.text()).toContain('Introducción')
+    expect(introduction.attributes('aria-current')).toBe('true')
+    expect(introduction.element.style.getPropertyValue('--lyric-progress')).toBe('0.9')
+    expect(obsCall.mock.calls.slice(callsBeforePlayback)).toEqual([])
+
+    audio.currentTime = 1
+    await wrapper.get('audio').trigger('timeupdate')
+    await flushPromises()
+    expect(wrapper.get('.active-verse').text()).toBe('Primera estrofa')
+    expect(introduction.attributes('aria-current')).toBeUndefined()
+    expect(
+      wrapper.get<HTMLElement>('.active-verse').element.style.getPropertyValue('--lyric-progress'),
+    ).toBe('0')
+    expect(obsCall).toHaveBeenCalledWith('SetInputSettings', {
+      inputName: 'verso_contenido',
+      inputSettings: { text: 'Primera estrofa' },
+    })
+
     store.autodriveVerses = false
-    await wrapper.findAll('button.lyric-line')[1]!.trigger('click')
+    await wrapper.findAll('button.lyric-line:not(.lyric-introduction)')[1]!.trigger('click')
     await flushPromises()
     expect(wrapper.get('.active-verse').text()).toBe('Segunda estrofa')
     expect(store.autodriveVerses).toBe(true)
@@ -125,11 +156,21 @@ describe('AdminPanel component', () => {
       inputName: 'verso_contenido',
       inputSettings: { text: 'Segunda estrofa' },
     })
+    const callsBeforeIntroduction = obsCall.mock.calls.length
+    store.autodriveVerses = false
+    await introduction.trigger('click')
+    await flushPromises()
+    expect(audio.currentTime).toBe(0)
+    expect(store.autodriveVerses).toBe(true)
+    expect(introduction.attributes('aria-current')).toBe('true')
+    expect(obsCall.mock.calls.slice(callsBeforeIntroduction)).toContainEqual([
+      'SetInputSettings',
+      { inputName: 'himno_titulo', inputSettings: { text: 'Prueba' } },
+    ])
     wrapper.get('audio').element.currentTime = 2
     await wrapper.get('audio').trigger('timeupdate')
     await flushPromises()
     expect(wrapper.get('.active-verse').text()).toBe('Primera estrofa')
-    const audio = wrapper.get('audio').element
     Object.defineProperty(audio, 'duration', { configurable: true, value: 60 })
     Object.defineProperty(audio, 'paused', { configurable: true, value: false })
     await wrapper.get('audio').trigger('loadedmetadata')
@@ -143,12 +184,21 @@ describe('AdminPanel component', () => {
     expect(audio.currentTime).toBe(25)
     expect(store.autodriveVerses).toBe(true)
     expect(wrapper.get('.active-verse').text()).toBe('Segunda estrofa')
+    expect(
+      wrapper.get<HTMLElement>('.active-verse').element.style.getPropertyValue('--lyric-progress'),
+    ).toBe('0.125')
     // Audio updates must not pull the lyrics away from the drag preview.
     await wrapper.get('audio').trigger('timeupdate')
     expect(wrapper.get('.active-verse').text()).toBe('Segunda estrofa')
+    const callsBeforeRewind = obsCall.mock.calls.length
     progress.vm.$emit('update:modelValue', 0)
     await flushPromises()
-    expect(wrapper.get('.active-verse').text()).toBe('Primera estrofa')
+    expect(wrapper.find('.active-verse').exists()).toBe(false)
+    expect(introduction.attributes('aria-current')).toBe('true')
+    expect(obsCall.mock.calls.slice(callsBeforeRewind)).toContainEqual([
+      'SetInputSettings',
+      { inputName: 'himno_titulo', inputSettings: { text: 'Prueba' } },
+    ])
     progress.vm.$emit('update:modelValue', 25)
     progress.vm.$emit('slideend', 25)
     await flushPromises()

@@ -88,14 +88,21 @@ async function centerActiveLyric(animate = false) {
   const viewport = lyricsViewport.value
   if (!viewport) return
   const lines = viewport.querySelectorAll<HTMLElement>('.lyric-line')
-  const active = viewport.querySelector<HTMLElement>('.active-verse')
-  if (!active || !lines.length) return
+  const active = viewport.querySelector<HTMLElement>('.lyric-line[aria-current="true"]')
+  if (!lines.length) return
+  const first = lines[0]!
   lyricPadding.value = {
-    top: Math.max(16, (viewport.clientHeight - lines[0]!.offsetHeight) / 2),
+    top: first.classList.contains('lyric-introduction')
+      ? Math.max(16, viewport.clientHeight * 0.14)
+      : Math.max(16, (viewport.clientHeight - first.offsetHeight) / 2),
     bottom: Math.max(16, (viewport.clientHeight - lines[lines.length - 1]!.offsetHeight) / 2),
   }
   await nextTick()
   if (request !== centerRequest) return
+  if (!active) {
+    viewport.scrollTop = 0
+    return
+  }
   const relativeTop = active.getBoundingClientRect().top - viewport.getBoundingClientRect().top
   const target = Math.max(
     0,
@@ -177,7 +184,31 @@ function toggleMute() {
     syncVolume()
   }
 }
-const activeVerseIndex = computed(() => Math.max(0, hymnIndex.value - 1))
+const activeVerseIndex = computed(() => hymnIndex.value - 1)
+const introductionEnd = computed(() => {
+  const timestamp = hymnData.value?.sequence[0]?.timestamp ?? 0
+  return Number.isFinite(timestamp) && timestamp > 0 ? timestamp : 0
+})
+const introductionActive = computed(() => introductionEnd.value > 0 && hymnIndex.value === 0)
+const activeLyricProgress = computed(() => {
+  const sequence = hymnData.value?.sequence
+  const index = activeVerseIndex.value
+  const start = index < 0 ? 0 : sequence?.[index]?.timestamp
+  const end =
+    index < 0 ? introductionEnd.value : (sequence?.[index + 1]?.timestamp ?? duration.value)
+  if (
+    start === undefined ||
+    !Number.isFinite(start) ||
+    start < 0 ||
+    !Number.isFinite(end) ||
+    end <= start
+  ) {
+    return undefined
+  }
+  return {
+    '--lyric-progress': Math.max(0, Math.min(1, (displayTime.value - start) / (end - start))),
+  }
+})
 const lyricLines = computed(() =>
   (hymnData.value?.sequence ?? []).map((step, index) => {
     const verse = hymnData.value?.verses.find((v) => v.id === step.verseId)
@@ -195,24 +226,27 @@ watch(hymnData, async () => {
   await nextTick()
   await centerActiveLyric()
 })
-function selectVerse(index: number) {
-  const step = hymnData.value?.sequence[index]
+function selectLyric(index: number) {
+  const timestamp = index === -1 ? 0 : hymnData.value?.sequence[index]?.timestamp
   const audio = playerElement.value
-  if (!step || !audio || !Number.isFinite(step.timestamp) || step.timestamp < 0) return
+  if (!audio || timestamp === undefined || !Number.isFinite(timestamp) || timestamp < 0) return
   cancelSeek()
-  const target = duration.value > 0 ? Math.min(step.timestamp, duration.value) : step.timestamp
+  const target = duration.value > 0 ? Math.min(timestamp, duration.value) : timestamp
   try {
     audio.currentTime = target
     player.currentTime.value = target
     audioError.value = ''
   } catch {
     audioError.value =
-      'No se pudo saltar a este verso. Espera a que cargue el audio e intenta de nuevo.'
+      'No se pudo cambiar la posición. Espera a que cargue el audio e intenta de nuevo.'
     return
   }
   store.autodriveVerses = true
-  if (hymnIndex.value === index + 1) {
-    void centerActiveLyric(true)
+  const alreadyActive = hymnIndex.value === index + 1
+  if (alreadyActive) void centerActiveLyric(true)
+  if (index === -1) {
+    void goTitle()
+  } else if (alreadyActive) {
     void showVerse(index)
   } else {
     hymnIndex.value = index + 1
@@ -267,24 +301,23 @@ async function search(number: number | string, fromPlaylist = false) {
 }
 
 function handleMusicTimestamp() {
-  if (!store.autodriveVerses) {
-    return
+  const sequence = hymnData.value?.sequence
+  if (!store.autodriveVerses || !sequence?.length) return
+
+  const time = displayTime.value
+  const firstTimestamp = sequence[0]!.timestamp
+  const inIntroduction = Number.isFinite(firstTimestamp) && time < firstTimestamp
+  let index = inIntroduction ? -1 : sequence.length - 1
+  for (; index >= 0; index--) {
+    const { timestamp } = sequence[index]!
+    if (Number.isFinite(timestamp) && timestamp >= 0 && timestamp - 0.5 < time) break
   }
-  const nextSequence = hymnData.value?.sequence
-    .filter(
-      (v) =>
-        Number.isFinite(v.timestamp) && v.timestamp >= 0 && v.timestamp - 0.5 < displayTime.value,
-    )
-    .reverse()[0]
-  if (!nextSequence) {
-    if (hymnData.value?.sequence.length) hymnIndex.value = 1
-    return
-  }
-  if (!hymnData.value) {
-    return
-  }
-  const position = hymnData.value.sequence.indexOf(nextSequence) + 1
-  if (nextSequence && position !== hymnIndex.value) {
+
+  const position = index + 1
+  if (position === hymnIndex.value) return
+  if (position === 0) {
+    void goTitle()
+  } else {
     hymnIndex.value = position
   }
 }
@@ -384,25 +417,37 @@ async function showVerse(index: number) {
         class="lyrics-scroll"
         :style="{ paddingTop: lyricPadding.top + 'px', paddingBottom: lyricPadding.bottom + 'px' }"
         tabindex="0"
-        aria-label="Letra del verso seleccionado"
+        aria-label="Letra del himno"
         @wheel.passive="stopLyricMotion"
         @touchstart.passive="stopLyricMotion"
         @keydown="stopLyricMotion"
       >
         <button
+          v-if="introductionEnd > 0"
+          type="button"
+          class="lyric-line lyric-introduction"
+          :aria-current="introductionActive ? 'true' : undefined"
+          :style="introductionActive ? activeLyricProgress : undefined"
+          @click="selectLyric(-1)"
+        >
+          <span class="lyric-text">Introducción</span>
+          <span>{{ formatTime(introductionEnd) }}</span>
+        </button>
+        <button
           v-for="line in lyricLines"
           :key="line.index"
           type="button"
           class="lyric-line"
-          @click="selectVerse(line.index)"
+          @click="selectLyric(line.index)"
           :title="'Ir al verso ' + (line.index + 1) + ' · sincronizar música'"
           :class="{
             'active-verse': line.index === activeVerseIndex,
             'neighbor-verse': line.index !== activeVerseIndex,
           }"
           :aria-current="line.index === activeVerseIndex ? 'true' : undefined"
+          :style="line.index === activeVerseIndex ? activeLyricProgress : undefined"
         >
-          {{ line.content }}
+          <span class="lyric-text">{{ line.content }}</span>
         </button>
         <div v-if="!lyricLines.length" class="preview-empty">
           <p>Busca un himno</p>
